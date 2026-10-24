@@ -1,0 +1,16 @@
+{
+  "framework": "nextjs",
+  "buildCommand": "npm run build",
+  "outputDirectory": ".next",
+  "installCommand": "npm install",
+  "devCommand": "npm run dev",
+  "env": {
+    "VIRUSTOTAL_API_KEY": "@virustotal_api_key",
+    "GOOGLE_SAFE_BROWSING_API_KEY": "@google_safe_browsing_api_key",
+    "PHISHTANK_APP_KEY": "@phishtank_app_key",
+    "URLHAUS_AUTH_KEY": "@urlhaus_auth_key",
+    "ABUSEIPDB_API_KEY": "@abuseipdb_api_key",
+    "EMAILREP_API_KEY": "@emailrep_api_key",
+    "DATABASE_URL": "@database_url"
+  }
+}

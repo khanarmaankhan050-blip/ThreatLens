@@ -1,0 +1,260 @@
+import type { SourceResult } from "@/lib/types";
+import { getSourceStatusColor, getSourceStatusLabel } from "@/lib/utils";
+import { Shield, AlertCircle, CheckCircle, Clock, WifiOff, Key } from "lucide-react";
+
+function SourceIcon({ status }: { status: string }) {
+  switch (status) {
+    case "ANALYZED": return <Shield className="w-4 h-4 text-cyan-400" />;
+    case "NO_MATCH":
+    case "NOT_LISTED": return <CheckCircle className="w-4 h-4 text-green-400" />;
+    case "NOT_CONFIGURED": return <Key className="w-4 h-4 text-gray-500" />;
+    case "TIMEOUT":
+    case "RATE_LIMITED": return <Clock className="w-4 h-4 text-yellow-400" />;
+    case "ERROR":
+    case "API_ERROR":
+    case "INVALID_KEY": return <WifiOff className="w-4 h-4 text-red-400" />;
+    default: return <AlertCircle className="w-4 h-4 text-gray-500" />;
+  }
+}
+
+function FindingBadge({ finding }: { finding: string | null }) {
+  if (!finding) return null;
+  const styles: Record<string, string> = {
+    malicious: "bg-red-400/10 text-red-400 border-red-400/30",
+    suspicious: "bg-yellow-400/10 text-yellow-400 border-yellow-400/30",
+    clean: "bg-green-400/10 text-green-400 border-green-400/30",
+    not_listed: "bg-green-400/10 text-green-400 border-green-400/30",
+    not_found: "bg-gray-400/10 text-gray-400 border-gray-400/30",
+  };
+  const labels: Record<string, string> = {
+    malicious: "Malicious",
+    suspicious: "Suspicious",
+    clean: "Clean",
+    not_listed: "Not Listed",
+    not_found: "Not Found",
+  };
+  const cls = styles[finding] ?? "bg-gray-400/10 text-gray-400 border-gray-400/30";
+  return (
+    <span className={`inline-flex px-2 py-0.5 rounded text-xs border ${cls}`}>
+      {labels[finding] ?? finding}
+    </span>
+  );
+}
+
+function StatRow({ label, value, valueColor }: { label: string; value: string; valueColor: string }) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-slate-500 shrink-0">{label}</span>
+      <span className={`font-medium truncate ${valueColor}`}>{value}</span>
+    </div>
+  );
+}
+
+// Type-safe raw summary accessors
+function num(raw: Record<string, unknown>, key: string): number | null {
+  const v = raw[key];
+  return typeof v === "number" ? v : null;
+}
+function str(raw: Record<string, unknown>, key: string): string | null {
+  const v = raw[key];
+  return typeof v === "string" ? v : null;
+}
+function bool(raw: Record<string, unknown>, key: string): boolean | null {
+  const v = raw[key];
+  return typeof v === "boolean" ? v : null;
+}
+function arr(raw: Record<string, unknown>, key: string): string[] | null {
+  const v = raw[key];
+  return Array.isArray(v) ? (v as string[]) : null;
+}
+
+interface SourceCardProps {
+  result: SourceResult;
+}
+
+export function SourceCard({ result }: SourceCardProps) {
+  const raw = result.raw_summary ?? {};
+
+  return (
+    <div
+      className="rounded-xl p-4 flex flex-col gap-3"
+      style={{
+        backgroundColor: "rgba(15, 23, 42, 0.8)",
+        border: "1px solid rgba(6, 182, 212, 0.12)",
+      }}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <SourceIcon status={result.status} />
+          <span className="text-sm font-semibold text-slate-200">{result.source}</span>
+        </div>
+        <span className={`text-xs font-semibold ${getSourceStatusColor(result.status)}`}>
+          {getSourceStatusLabel(result.status)}
+        </span>
+      </div>
+
+      <div className="h-px" style={{ backgroundColor: "rgba(6, 182, 212, 0.1)" }} />
+
+      {/* Content */}
+      <div className="space-y-1.5 text-xs">
+        {result.finding && (
+          <div className="flex items-center justify-between">
+            <span className="text-slate-500">Finding</span>
+            <FindingBadge finding={result.finding} />
+          </div>
+        )}
+
+        {/* VirusTotal */}
+        {result.source === "VirusTotal" && (() => {
+          const mal = num(raw, "malicious");
+          const sus = num(raw, "suspicious");
+          const harm = num(raw, "harmless");
+          const undet = num(raw, "undetected");
+          const total = num(raw, "total_engines");
+          const rep = num(raw, "reputation");
+          return (
+            <>
+              {mal !== null && <StatRow label="Malicious" value={String(mal)} valueColor={mal > 0 ? "text-red-400" : "text-slate-300"} />}
+              {sus !== null && <StatRow label="Suspicious" value={String(sus)} valueColor={sus > 0 ? "text-yellow-400" : "text-slate-300"} />}
+              {harm !== null && <StatRow label="Harmless" value={String(harm)} valueColor="text-green-400" />}
+              {undet !== null && <StatRow label="Undetected" value={String(undet)} valueColor="text-slate-400" />}
+              {total !== null && <StatRow label="Total Engines" value={String(total)} valueColor="text-slate-300" />}
+              {rep !== null && <StatRow label="Reputation" value={String(rep)} valueColor={rep < 0 ? "text-red-400" : "text-slate-300"} />}
+            </>
+          );
+        })()}
+
+        {/* AbuseIPDB */}
+        {result.source === "AbuseIPDB" && (() => {
+          const score = num(raw, "abuse_confidence_score");
+          const reports = num(raw, "total_reports");
+          const country = str(raw, "country_code");
+          const isp = str(raw, "isp");
+          const cats = arr(raw, "report_categories");
+          return (
+            <>
+              {score !== null && (
+                <StatRow
+                  label="Abuse Confidence"
+                  value={`${score}%`}
+                  valueColor={score > 50 ? "text-red-400" : score > 20 ? "text-yellow-400" : "text-green-400"}
+                />
+              )}
+              {reports !== null && <StatRow label="Total Reports" value={String(reports)} valueColor="text-slate-300" />}
+              {country && <StatRow label="Country" value={country} valueColor="text-slate-300" />}
+              {isp && <StatRow label="ISP" value={isp.slice(0, 30)} valueColor="text-slate-300" />}
+              {cats && cats.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-slate-500">Categories</span>
+                  <div className="flex flex-wrap gap-1">
+                    {cats.slice(0, 4).map((c) => (
+                      <span key={c} className="px-1.5 py-0.5 rounded text-xs bg-slate-800 text-slate-400">{c}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
+
+        {/* URLhaus */}
+        {result.source === "URLhaus" && (() => {
+          const threat = str(raw, "threat");
+          return threat ? <StatRow label="Threat Type" value={threat} valueColor="text-red-400" /> : null;
+        })()}
+
+        {/* Google Safe Browsing */}
+        {result.source === "Google Safe Browsing" && (() => {
+          const threatTypes = arr(raw, "threat_types");
+          return threatTypes && threatTypes.length > 0
+            ? <StatRow label="Threat Types" value={threatTypes.join(", ")} valueColor="text-red-400" />
+            : null;
+        })()}
+
+        {/* GeminiAI */}
+        {result.source === "GeminiAI" && (() => {
+          const verdict    = str(raw, "verdict");
+          const confidence = num(raw, "confidence");
+          const reasoning  = str(raw, "reasoning");
+          const categories = arr(raw, "categories");
+          const verdictColor: Record<string, string> = {
+            phishing:    "text-red-400",
+            suspicious:  "text-yellow-400",
+            legitimate:  "text-green-400",
+            uncertain:   "text-slate-400",
+          };
+          return (
+            <>
+              {verdict && (
+                <StatRow
+                  label="AI Verdict"
+                  value={verdict.charAt(0).toUpperCase() + verdict.slice(1)}
+                  valueColor={verdictColor[verdict] ?? "text-slate-300"}
+                />
+              )}
+              {confidence !== null && (
+                <StatRow
+                  label="Confidence"
+                  value={`${confidence}%`}
+                  valueColor={confidence >= 80 ? "text-red-400" : confidence >= 50 ? "text-yellow-400" : "text-slate-400"}
+                />
+              )}
+              {categories && categories.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-slate-500">Categories</span>
+                  <div className="flex flex-wrap gap-1">
+                    {categories.slice(0, 4).map((c) => (
+                      <span key={c} className="px-1.5 py-0.5 rounded text-xs bg-slate-800 text-slate-400">
+                        {c.replace(/_/g, " ")}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {reasoning && (
+                <div className="flex flex-col gap-0.5 pt-0.5">
+                  <span className="text-slate-500">Reasoning</span>
+                  <span className="text-slate-400 text-xs leading-relaxed">{reasoning}</span>
+                </div>
+              )}
+            </>
+          );
+        })()}
+
+        {/* EmailRep */}
+        {result.source === "EmailRep" && (() => {
+          const reputation = str(raw, "reputation");
+          const suspicious = bool(raw, "suspicious");
+          const disposable = bool(raw, "disposable");
+          return (
+            <>
+              {reputation && <StatRow label="Reputation" value={reputation} valueColor="text-slate-300" />}
+              {suspicious !== null && (
+                <StatRow label="Suspicious" value={suspicious ? "Yes" : "No"} valueColor={suspicious ? "text-yellow-400" : "text-green-400"} />
+              )}
+              {disposable && <StatRow label="Disposable" value="Yes (indicator only)" valueColor="text-yellow-400" />}
+            </>
+          );
+        })()}
+
+        {/* Error / unconfigured state */}
+        {result.status !== "ANALYZED" && result.status !== "NO_MATCH" && result.status !== "NOT_LISTED" && (
+          <div className="pt-1">
+            <p className="text-slate-500 italic text-xs">
+              {result.status === "NOT_CONFIGURED"
+                ? "Configure the API key in environment variables to enable this source."
+                : (result.error ?? "Source unavailable for this analysis.")}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {result.checked_at && (
+        <p className="text-xs text-slate-600 mt-auto">
+          Checked: {new Date(result.checked_at).toLocaleTimeString()}
+        </p>
+      )}
+    </div>
+  );
+}
