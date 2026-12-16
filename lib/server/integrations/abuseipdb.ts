@@ -93,6 +93,9 @@ export async function analyzeWithAbuseIPDB(
   const countryCode = d.countryCode as string | null ?? null;
   const isp = d.isp as string | null ?? null;
   const usageType = d.usageType as string | null ?? null;
+  const domain = d.domain as string | null ?? null;
+  const isTor = Boolean(d.isTor);
+  const distinctUsers = typeof d.numDistinctUsers === "number" ? d.numDistinctUsers : null;
   const categories = d.reports
     ? (d.reports as Array<{ categories: number[] }>)
         .flatMap((r) => r.categories)
@@ -126,11 +129,14 @@ export async function analyzeWithAbuseIPDB(
       abuse_confidence_score_note:
         "Source-specific reputation score from AbuseIPDB. Not a guaranteed indicator of malicious activity.",
       total_reports: totalReports,
+      distinct_users: distinctUsers,
       last_reported_at: lastReported,
       report_categories: uniqueCategories,
       country_code: countryCode,
       isp,
+      domain,
       usage_type: usageType,
+      is_tor: isTor,
     },
     technical_details: null,
     confidence: abuseScore,

@@ -28,8 +28,12 @@ export async function initDb(): Promise<void> {
       analysis_quality TEXT,
       insufficient_evidence BOOLEAN DEFAULT FALSE,
       sources_checked INTEGER DEFAULT 0,
-      sources_available INTEGER DEFAULT 0
+      sources_available INTEGER DEFAULT 0,
+      technical_details JSONB
     )
+  `;
+  await sql`
+    ALTER TABLE analyses ADD COLUMN IF NOT EXISTS technical_details JSONB
   `;
   await sql`
     CREATE TABLE IF NOT EXISTS source_results (
@@ -73,6 +77,7 @@ export interface AnalysisRecord {
   insufficient_evidence: boolean;
   sources_checked: number;
   sources_available: number;
+  technical_details?: Record<string, unknown> | null;
 }
 
 export interface SourceResultRecord {
@@ -104,12 +109,13 @@ export async function saveAnalysis(data: Omit<AnalysisRecord, "id" | "created_at
       id, indicator, indicator_type, normalized_indicator,
       safe_score, suspicious_score, malicious_score,
       risk_level, analysis_quality, insufficient_evidence,
-      sources_checked, sources_available
+      sources_checked, sources_available, technical_details
     ) VALUES (
       ${id}, ${data.indicator}, ${data.indicator_type}, ${data.normalized_indicator},
       ${data.safe_score}, ${data.suspicious_score}, ${data.malicious_score},
       ${data.risk_level}, ${data.analysis_quality}, ${data.insufficient_evidence},
-      ${data.sources_checked}, ${data.sources_available}
+      ${data.sources_checked}, ${data.sources_available},
+      ${data.technical_details ? JSON.stringify(data.technical_details) : null}
     )
   `;
   return id;

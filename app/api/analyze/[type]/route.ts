@@ -13,14 +13,12 @@ import { analyzeRedirects } from "@/lib/server/redirect-analyzer";
 import { parseEmailHeaders, isEmailMessage } from "@/lib/server/email-header-parser";
 
 import { validateUrlForFetching, isPrivateIP } from "@/lib/server/ssrf-guard";
-import { calculateScore } from "@/lib/server/scoring/engine";
+import { calculateScore, integrationToEvidence } from "@/lib/server/scoring/engine";
 import type { EvidenceItem } from "@/lib/server/scoring/engine";
 import * as W from "@/lib/server/scoring/weights";
 import type { IntegrationResult } from "@/lib/server/integrations/base";
-import { errorResult } from "@/lib/server/integrations/base";
 import {
-  saveAnalysis, saveSourceResult, saveEvidenceItem,
-  getAnalysis, getSourceResults, getEvidenceItems, initDb,
+  saveAnalysis, saveSourceResult, saveEvidenceItem, initDb,
 } from "@/lib/server/db";
 
 export const runtime = "nodejs"; // Required for tls, dns, net modules
@@ -84,60 +82,6 @@ function classifyIndicator(indicator: string, requestedType: string): {
   return { valid: false, type: requestedType, normalized: trimmed, error: "Unknown or unsupported indicator type" };
 }
 
-// Convert integration result to evidence items
-function integrationToEvidence(
-  result: IntegrationResult,
-  analysisId: string
-): EvidenceItem[] {
-  const now = new Date().toISOString();
-  if (result.status !== "ANALYZED" && result.status !== "NO_MATCH" && result.status !== "NOT_LISTED") {
-    return [];
-  }
-
-  const items: EvidenceItem[] = [];
-
-  if (result.source === "VirusTotal" && result.raw_summary) {
-    const mal = result.raw_summary.malicious as number ?? 0;
-    const sus = result.raw_summary.suspicious as number ?? 0;
-    if (mal >= W.VIRUSTOTAL_MALICIOUS_THRESHOLD) {
-      items.push({ evidence_type: "malicious", source: result.source, description: `${mal} security engines reported malicious`, weight: W.VIRUSTOTAL_MALICIOUS_WEIGHT, timestamp: now });
-    } else if (sus > 0) {
-      items.push({ evidence_type: "suspicious", source: result.source, description: `${sus} security engines reported suspicious`, weight: W.VIRUSTOTAL_SUSPICIOUS_WEIGHT, timestamp: now });
-    } else if (result.finding === "clean" || result.finding === "not_found") {
-      items.push({ evidence_type: "benign", source: result.source, description: "No malicious detections in VirusTotal", weight: W.VIRUSTOTAL_CLEAN_WEIGHT, timestamp: now });
-    }
-  }
-
-  if (result.source === "Google Safe Browsing") {
-    if (result.finding === "malicious") {
-      items.push({ evidence_type: "malicious", source: result.source, description: "URL flagged by Google Safe Browsing", weight: W.GSB_MATCH_WEIGHT, timestamp: now });
-    } else if (result.status === "NO_MATCH") {
-      items.push({ evidence_type: "benign", source: result.source, description: "No unsafe match returned by Google Safe Browsing", weight: W.GSB_NO_MATCH_WEIGHT, timestamp: now });
-    }
-  }
-
-  if (result.source === "URLhaus") {
-    if (result.finding === "malicious") {
-      items.push({ evidence_type: "malicious", source: result.source, description: `URL identified by URLhaus: ${result.raw_summary?.threat ?? "malware"}`, weight: W.URLHAUS_MALWARE_WEIGHT, timestamp: now });
-    } else if (result.status === "NOT_LISTED") {
-      items.push({ evidence_type: "benign", source: result.source, description: "URL not found in URLhaus malware database", weight: W.URLHAUS_NOT_LISTED_WEIGHT, timestamp: now });
-    }
-  }
-
-  if (result.source === "AbuseIPDB" && result.confidence !== null) {
-    if (result.confidence >= W.ABUSEIPDB_HIGH_CONFIDENCE_THRESHOLD) {
-      items.push({ evidence_type: "malicious", source: result.source, description: `AbuseIPDB confidence score: ${result.confidence}%`, weight: W.ABUSEIPDB_HIGH_WEIGHT, timestamp: now });
-    } else if (result.confidence >= W.ABUSEIPDB_MEDIUM_THRESHOLD) {
-      items.push({ evidence_type: "suspicious", source: result.source, description: `AbuseIPDB confidence score: ${result.confidence}% (medium)`, weight: W.ABUSEIPDB_MEDIUM_WEIGHT, timestamp: now });
-    } else {
-      items.push({ evidence_type: "benign", source: result.source, description: `AbuseIPDB confidence score: ${result.confidence}% (low)`, weight: W.ABUSEIPDB_LOW_WEIGHT, timestamp: now });
-    }
-  }
-
-
-  return items;
-}
-
 async function runAnalysis(type: string, indicator: string, normalized: string) {
   const evidence: EvidenceItem[] = [];
   const sourceResults: IntegrationResult[] = [];
@@ -189,7 +133,7 @@ async function runAnalysis(type: string, indicator: string, normalized: string) 
     for (const r of [vtRes, gsbRes, uhRes]) {
       if (r.status === "fulfilled") {
         sourceResults.push(r.value);
-        evidence.push(...integrationToEvidence(r.value, ""));
+        evidence.push(...integrationToEvidence(r.value));
       }
     }
 
@@ -199,7 +143,7 @@ async function runAnalysis(type: string, indicator: string, normalized: string) 
       if (!isPrivateIP(ip)) {
         const abuseRes = await analyzeWithAbuseIPDB(ip, process.env.ABUSEIPDB_API_KEY);
         sourceResults.push(abuseRes);
-        evidence.push(...integrationToEvidence(abuseRes, ""));
+        evidence.push(...integrationToEvidence(abuseRes));
       }
     }
 
@@ -218,7 +162,7 @@ async function runAnalysis(type: string, indicator: string, normalized: string) 
     for (const r of [vtRes, abuseRes]) {
       if (r.status === "fulfilled") {
         sourceResults.push(r.value);
-        evidence.push(...integrationToEvidence(r.value, ""));
+        evidence.push(...integrationToEvidence(r.value));
       }
     }
 
@@ -326,7 +270,7 @@ async function runAnalysis(type: string, indicator: string, normalized: string) 
     const abuseRes = await senderIpTask;
     if (abuseRes) {
       sourceResults.push(abuseRes);
-      evidence.push(...integrationToEvidence(abuseRes, ""));
+      evidence.push(...integrationToEvidence(abuseRes));
     }
 
     // Process URL threat results
@@ -334,7 +278,7 @@ async function runAnalysis(type: string, indicator: string, normalized: string) 
     for (const urlGroup of urlResults) {
       for (const intResult of urlGroup) {
         sourceResults.push(intResult);
-        evidence.push(...integrationToEvidence(intResult, ""));
+        evidence.push(...integrationToEvidence(intResult));
       }
     }
 
@@ -424,6 +368,19 @@ export async function POST(
     const { evidence, sourceResults, score, dnsResult, tlsResult, redirectResult, emailAuth } =
       await runAnalysis(classified.type, indicator, classified.normalized);
 
+    const serializedEmailAuth = emailAuth
+      ? {
+          spf: emailAuth.spf,
+          dkim: emailAuth.dkim,
+          dmarc: emailAuth.dmarc,
+          from_domain: emailAuth.from_domain,
+          reply_to_domain: emailAuth.reply_to_domain,
+          reply_to_mismatch: emailAuth.reply_to_mismatch,
+          sender_ip: emailAuth.sender_ip,
+          extracted_urls: emailAuth.extracted_urls ?? [],
+        }
+      : null;
+
     const analysisId = await saveAnalysis({
       indicator: type === "email_message" ? `[Email Message] ${emailAuth?.subject ?? "No subject"}` : classified.normalized,
       indicator_type: classified.type,
@@ -436,6 +393,13 @@ export async function POST(
       insufficient_evidence: score.insufficient_evidence,
       sources_checked: sourceResults.length,
       sources_available: score.successful_sources,
+      technical_details: {
+        dns: dnsResult,
+        tls: tlsResult,
+        redirect_chain: redirectResult?.chain ?? [],
+        email_auth: serializedEmailAuth,
+        extracted_links: emailAuth?.extracted_urls ?? [],
+      },
     });
 
     await Promise.all([
@@ -501,18 +465,7 @@ export async function POST(
       dns: dnsResult,
       tls: tlsResult,
       redirect_chain: redirectResult?.chain ?? [],
-      email_auth: emailAuth
-        ? {
-            spf: emailAuth.spf,
-            dkim: emailAuth.dkim,
-            dmarc: emailAuth.dmarc,
-            from_domain: emailAuth.from_domain,
-            reply_to_domain: emailAuth.reply_to_domain,
-            reply_to_mismatch: emailAuth.reply_to_mismatch,
-            sender_ip: emailAuth.sender_ip,
-            extracted_urls: emailAuth.extracted_urls ?? [],
-          }
-        : null,
+      email_auth: serializedEmailAuth,
       extracted_links: emailAuth?.extracted_urls ?? [],
       sources_checked: sourceResults.length,
       sources_available: score.successful_sources,

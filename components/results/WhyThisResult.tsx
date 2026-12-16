@@ -116,8 +116,6 @@ function buildSummary(
     parts.push(
       `Gemini AI analysis was unavailable due to ${reason} — its verdict was not included in the score.`
     );
-  } else if (!geminiSrc) {
-    parts.push("Gemini AI was not queried for this analysis type.");
   }
 
   // 4 — Missing sources caveat

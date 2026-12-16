@@ -113,14 +113,50 @@ export function SourceCard({ result }: SourceCardProps) {
           const undet = num(raw, "undetected");
           const total = num(raw, "total_engines");
           const rep = num(raw, "reputation");
+          const asn = num(raw, "asn");
+          const asOwner = str(raw, "as_owner");
+          const country = str(raw, "country");
+          const lastScan = str(raw, "last_analysis_date");
+          const flagged = Array.isArray(raw.flagged_vendors)
+            ? (raw.flagged_vendors as Array<{ engine?: string; category?: string; result?: string }>)
+            : [];
           return (
             <>
+              {mal !== null && total !== null && total > 0 && (
+                <StatRow
+                  label="Vendor Ratio"
+                  value={`${mal} / ${total} flagged`}
+                  valueColor={mal >= 3 ? "text-red-400" : mal > 0 ? "text-yellow-400" : "text-green-400"}
+                />
+              )}
               {mal !== null && <StatRow label="Malicious" value={String(mal)} valueColor={mal > 0 ? "text-red-400" : "text-slate-300"} />}
               {sus !== null && <StatRow label="Suspicious" value={String(sus)} valueColor={sus > 0 ? "text-yellow-400" : "text-slate-300"} />}
               {harm !== null && <StatRow label="Harmless" value={String(harm)} valueColor="text-green-400" />}
               {undet !== null && <StatRow label="Undetected" value={String(undet)} valueColor="text-slate-400" />}
               {total !== null && <StatRow label="Total Engines" value={String(total)} valueColor="text-slate-300" />}
               {rep !== null && <StatRow label="Reputation" value={String(rep)} valueColor={rep < 0 ? "text-red-400" : "text-slate-300"} />}
+              {asn !== null && <StatRow label="ASN" value={`AS${asn}${asOwner ? ` (${asOwner.slice(0, 20)})` : ""}`} valueColor="text-slate-300" />}
+              {country && <StatRow label="Country" value={country} valueColor="text-slate-300" />}
+              {lastScan && <StatRow label="Last Analyzed" value={new Date(lastScan).toLocaleDateString()} valueColor="text-slate-400" />}
+              {flagged.length > 0 && (
+                <div className="flex flex-col gap-1 pt-1">
+                  <span className="text-slate-500">Flagged Vendors</span>
+                  <div className="flex flex-wrap gap-1">
+                    {flagged.slice(0, 6).map((v, idx) => (
+                      <span
+                        key={`${v.engine}-${idx}`}
+                        className={`px-1.5 py-0.5 rounded text-[11px] border ${
+                          v.category === "malicious"
+                            ? "bg-red-500/10 text-red-300 border-red-500/25"
+                            : "bg-yellow-500/10 text-yellow-300 border-yellow-500/25"
+                        }`}
+                      >
+                        {v.engine}: {v.result}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           );
         })()}
@@ -129,8 +165,13 @@ export function SourceCard({ result }: SourceCardProps) {
         {result.source === "AbuseIPDB" && (() => {
           const score = num(raw, "abuse_confidence_score");
           const reports = num(raw, "total_reports");
+          const distinctUsers = num(raw, "distinct_users");
           const country = str(raw, "country_code");
           const isp = str(raw, "isp");
+          const domain = str(raw, "domain");
+          const usageType = str(raw, "usage_type");
+          const isTor = bool(raw, "is_tor");
+          const lastReported = str(raw, "last_reported_at");
           const cats = arr(raw, "report_categories");
           return (
             <>
@@ -138,14 +179,24 @@ export function SourceCard({ result }: SourceCardProps) {
                 <StatRow
                   label="Abuse Confidence"
                   value={`${score}%`}
-                  valueColor={score > 50 ? "text-red-400" : score > 20 ? "text-yellow-400" : "text-green-400"}
+                  valueColor={score >= 50 ? "text-red-400" : score >= 20 ? "text-yellow-400" : "text-green-400"}
                 />
               )}
-              {reports !== null && <StatRow label="Total Reports" value={String(reports)} valueColor="text-slate-300" />}
+              {reports !== null && (
+                <StatRow
+                  label="Total Reports"
+                  value={distinctUsers !== null ? `${reports} (${distinctUsers} users)` : String(reports)}
+                  valueColor="text-slate-300"
+                />
+              )}
               {country && <StatRow label="Country" value={country} valueColor="text-slate-300" />}
               {isp && <StatRow label="ISP" value={isp.slice(0, 30)} valueColor="text-slate-300" />}
+              {domain && <StatRow label="Domain" value={domain} valueColor="text-slate-300" />}
+              {usageType && <StatRow label="Usage" value={usageType.slice(0, 28)} valueColor="text-slate-300" />}
+              {isTor && <StatRow label="Tor Exit Node" value="Yes" valueColor="text-yellow-400" />}
+              {lastReported && <StatRow label="Last Reported" value={new Date(lastReported).toLocaleDateString()} valueColor="text-slate-400" />}
               {cats && cats.length > 0 && (
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1 pt-1">
                   <span className="text-slate-500">Categories</span>
                   <div className="flex flex-wrap gap-1">
                     {cats.slice(0, 4).map((c) => (

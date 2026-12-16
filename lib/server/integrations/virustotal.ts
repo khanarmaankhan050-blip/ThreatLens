@@ -100,6 +100,35 @@ export async function analyzeWithVirusTotal(
   const reputation = attrs.reputation as number | undefined;
   const categories = attrs.categories as Record<string, string> | undefined;
   const lastAnalysisDate = attrs.last_analysis_date as number | undefined;
+  const asn = attrs.asn as number | undefined;
+  const asOwner = attrs.as_owner as string | undefined;
+  const country = attrs.country as string | undefined;
+  const network = attrs.network as string | undefined;
+
+  // Extract individual flagged vendor detections (malicious first, then suspicious)
+  type VtEngineEntry = { category?: string; result?: string | null; engine_name?: string };
+  const rawResults = attrs.last_analysis_results as Record<string, VtEngineEntry> | undefined;
+  const flaggedVendors: Array<{ engine: string; category: string; result: string }> = [];
+  if (rawResults && typeof rawResults === "object") {
+    for (const [engineKey, entry] of Object.entries(rawResults)) {
+      if (entry?.category === "malicious" || entry?.category === "suspicious") {
+        flaggedVendors.push({
+          engine: entry.engine_name ?? engineKey,
+          category: entry.category,
+          result: entry.result ?? entry.category,
+        });
+      }
+    }
+    flaggedVendors.sort((a, b) => {
+      if (a.category === b.category) return a.engine.localeCompare(b.engine);
+      return a.category === "malicious" ? -1 : 1;
+    });
+  }
+
+  const totalEngines = malicious + suspicious + harmless + undetected + timeout;
+  const lastAnalysisIso = lastAnalysisDate
+    ? new Date(lastAnalysisDate * 1000).toISOString()
+    : null;
 
   return {
     source: "VirusTotal",
@@ -115,16 +144,20 @@ export async function analyzeWithVirusTotal(
       harmless,
       undetected,
       timeout,
-      total_engines: malicious + suspicious + harmless + undetected + timeout,
+      total_engines: totalEngines,
       reputation: reputation ?? null,
+      asn: asn ?? null,
+      as_owner: asOwner ?? null,
+      country: country ?? null,
+      network: network ?? null,
+      last_analysis_date: lastAnalysisIso,
+      flagged_vendors: flaggedVendors.slice(0, 20),
     },
     technical_details: {
       categories: categories ?? null,
-      last_analysis_date: lastAnalysisDate
-        ? new Date(lastAnalysisDate * 1000).toISOString()
-        : null,
+      last_analysis_date: lastAnalysisIso,
     },
-    confidence: stats ? Math.round((malicious / Math.max(1, malicious + harmless + undetected)) * 100) : null,
+    confidence: stats ? Math.round(((malicious + suspicious * 0.5) / Math.max(1, totalEngines)) * 100) : null,
     error: null,
   };
 }

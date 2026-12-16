@@ -18,6 +18,7 @@ export async function GET(
       getSourceResults(id),
       getEvidenceItems(id),
     ]);
+    const tech = (analysis.technical_details ?? {}) as Record<string, unknown>;
     return NextResponse.json({
       id: analysis.id,
       indicator: analysis.indicator,
@@ -50,11 +51,11 @@ export async function GET(
       })),
       sources_checked: analysis.sources_checked,
       sources_available: analysis.sources_available,
-      dns: null,
-      tls: null,
-      redirect_chain: [],
-      email_auth: null,
-      extracted_links: [],
+      dns: tech.dns ?? null,
+      tls: tech.tls ?? null,
+      redirect_chain: Array.isArray(tech.redirect_chain) ? tech.redirect_chain : [],
+      email_auth: tech.email_auth ?? null,
+      extracted_links: Array.isArray(tech.extracted_links) ? tech.extracted_links : [],
       analysis_note: analysis.insufficient_evidence
         ? "Insufficient evidence to calculate a meaningful score."
         : analysis.sources_available < analysis.sources_checked

@@ -165,38 +165,95 @@ export default function AnalysisPage() {
         )}
 
         {/* Technical details */}
-        <section className="mb-8">
-          <h2 className="text-lg font-semibold text-slate-200 mb-4">Technical Details</h2>
-          <div className="space-y-4">
-            {/* DNS */}
-            {result.dns && (
-              <DetailPanel title="DNS Records">
-                <DnsTable dns={result.dns} />
-              </DetailPanel>
-            )}
+        {(() => {
+          const vt = result.sources.find((s) => s.source === "VirusTotal")?.raw_summary as Record<string, unknown> | null | undefined;
+          const abuse = result.sources.find((s) => s.source === "AbuseIPDB")?.raw_summary as Record<string, unknown> | null | undefined;
+          const vtVendors = Array.isArray(vt?.flagged_vendors)
+            ? (vt.flagged_vendors as Array<{ engine: string; category: string; result: string }>)
+            : [];
+          const hasNetwork = Boolean(
+            vt?.asn || vt?.as_owner || vt?.network || vt?.country || abuse?.isp || abuse?.domain || abuse?.country_code
+          );
+          const hasTech = Boolean(
+            result.dns ||
+            result.tls ||
+            (result.redirect_chain && result.redirect_chain.length > 0) ||
+            result.email_auth ||
+            vtVendors.length > 0 ||
+            hasNetwork
+          );
+          if (!hasTech) return null;
+          return (
+            <section className="mb-8">
+              <h2 className="text-lg font-semibold text-slate-200 mb-4">Technical Details</h2>
+              <div className="space-y-4">
+                {vtVendors.length > 0 && (
+                  <DetailPanel title={`VirusTotal Vendor Detections (${vtVendors.length} flagged)`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {vtVendors.map((v, i) => (
+                        <div
+                          key={`${v.engine}-${i}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs"
+                          style={{ backgroundColor: "rgba(2, 8, 23, 0.7)", border: "1px solid rgba(6,182,212,0.1)" }}
+                        >
+                          <span className="text-slate-300 font-medium truncate">{v.engine}</span>
+                          <span className={v.category === "malicious" ? "text-red-400 font-semibold" : "text-yellow-400 font-semibold"}>
+                            {v.result}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </DetailPanel>
+                )}
 
-            {/* TLS */}
-            {result.tls && (
-              <DetailPanel title="TLS Certificate">
-                <TlsTable tls={result.tls} />
-              </DetailPanel>
-            )}
+                {hasNetwork && (
+                  <DetailPanel title="Network & Infrastructure">
+                    <div className="space-y-2 text-sm">
+                      {vt?.asn != null && <Row label="ASN" value={`AS${String(vt.asn)}${vt.as_owner ? ` (${String(vt.as_owner)})` : ""}`} />}
+                      {typeof vt?.network === "string" && vt.network && <Row label="Network Range" value={vt.network} />}
+                      {(typeof abuse?.isp === "string" || typeof vt?.as_owner === "string") && (
+                        <Row label="ISP / Owner" value={String(abuse?.isp ?? vt?.as_owner)} />
+                      )}
+                      {typeof abuse?.domain === "string" && abuse.domain && <Row label="Domain" value={abuse.domain} />}
+                      {(typeof abuse?.country_code === "string" || typeof vt?.country === "string") && (
+                        <Row label="Country" value={String(abuse?.country_code ?? vt?.country)} />
+                      )}
+                      {typeof abuse?.usage_type === "string" && abuse.usage_type && <Row label="Usage Type" value={abuse.usage_type} />}
+                    </div>
+                  </DetailPanel>
+                )}
 
-            {/* Redirect chain */}
-            {result.redirect_chain && result.redirect_chain.length > 0 && (
-              <DetailPanel title={`Redirect Chain (${result.redirect_chain.length} hops)`}>
-                <RedirectTable chain={result.redirect_chain} />
-              </DetailPanel>
-            )}
+                {/* DNS */}
+                {result.dns && (
+                  <DetailPanel title="DNS Records">
+                    <DnsTable dns={result.dns} />
+                  </DetailPanel>
+                )}
 
-            {/* Email auth */}
-            {result.email_auth && (
-              <DetailPanel title="Email Authentication">
-                <EmailAuthTable auth={result.email_auth} />
-              </DetailPanel>
-            )}
-          </div>
-        </section>
+                {/* TLS */}
+                {result.tls && (
+                  <DetailPanel title="TLS Certificate">
+                    <TlsTable tls={result.tls} />
+                  </DetailPanel>
+                )}
+
+                {/* Redirect chain */}
+                {result.redirect_chain && result.redirect_chain.length > 0 && (
+                  <DetailPanel title={`Redirect Chain (${result.redirect_chain.length} hops)`}>
+                    <RedirectTable chain={result.redirect_chain} />
+                  </DetailPanel>
+                )}
+
+                {/* Email auth */}
+                {result.email_auth && (
+                  <DetailPanel title="Email Authentication">
+                    <EmailAuthTable auth={result.email_auth} />
+                  </DetailPanel>
+                )}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* Privacy note at bottom */}
         <div className="rounded-xl p-4 text-xs text-slate-500"
