@@ -1,7 +1,6 @@
-# CyberAnalyzer 🛡️
+# ThreatLens 🛡️
 
-**Evidence-based threat intelligence platform for URLs, domains, IP addresses and emails.**
-
+Evidence-based threat intelligence platform for URLs, domains, IP addresses and email messages.
 > "No evidence → No claim." — Every finding comes from actual API responses, never fabricated.
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/YOUR_USERNAME/cyber-threat-analyzer&project-name=cyber-threat-analyzer&root-directory=frontend&env=DATABASE_URL,VIRUSTOTAL_API_KEY,GOOGLE_SAFE_BROWSING_API_KEY,PHISHTANK_APP_KEY,URLHAUS_AUTH_KEY,ABUSEIPDB_API_KEY,EMAILREP_API_KEY)
