@@ -419,3 +419,70 @@ describe("Bug #7 — Scoring consistency", () => {
     expect(score.safe).toBe(0);
   });
 });
+
+describe("Email Authentication, Body/Subject, Attachment & Quality Enhancements", () => {
+  it("distinguishes SPF, DKIM, DMARC PASS, FAIL, NONE, and UNKNOWN separately", () => {
+    const emailMixed = [
+      "From: user@example.com",
+      "DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=sel;",
+      "Authentication-Results: mx.example.com; spf=pass; dkim=none",
+      "",
+      "Hello team, meeting notes attached.",
+    ].join("\n");
+    const parsed = parseEmailHeaders(emailMixed);
+    expect(parsed.spf).toBe("PASS");
+    expect(parsed.dkim).toBe("NONE");
+    expect(parsed.dmarc).toBe("UNKNOWN");
+    expect(parsed.dkim_signature_present).toBe(true);
+  });
+
+  it("analyzes both subject and body for phishing, social engineering, and risky attachment references", () => {
+    const email = [
+      "From: alerts@example.com",
+      "Subject: URGENT: Claim your prize or review invoice_991.exe",
+      "",
+      "Congratulations! You have won a bonus. Kindly review the attached invoice or open http://198.51.100.8/login",
+    ].join("\n");
+    const parsed = parseEmailHeaders(email);
+    expect(parsed.phishing_signals.urgency_count).toBeGreaterThan(0);
+    expect(parsed.phishing_signals.social_engineering).toBe(true);
+    expect(parsed.phishing_signals.attachment_references).toContain("invoice_991.exe");
+    expect(parsed.suspicious_urls.length).toBe(1);
+  });
+
+  it("normal email with clean external TI yields LOW risk, whereas insufficient external TI yields LIMITED/UNKNOWN", async () => {
+    const { calculateScore, integrationToEvidence } = await import("../scoring/engine");
+
+    // Normal email with clean VirusTotal domain/URL evidence -> LOW risk, MEDIUM+ quality
+    const cleanDomainVt = {
+      source: "VirusTotal",
+      status: "ANALYZED" as const,
+      checked_at: new Date().toISOString(),
+      indicator: "wikipedia.org",
+      indicator_type: "domain",
+      finding: "clean" as const,
+      severity: "none" as const,
+      raw_summary: { malicious: 0, suspicious: 0, harmless: 70, undetected: 22, total_engines: 92 },
+      technical_details: null,
+      confidence: 0,
+      error: null,
+    };
+    const lowScore = calculateScore(integrationToEvidence(cleanDomainVt), 3, {
+      externalTiSuccess: 1,
+      failedSources: 0,
+      unknownSources: 0,
+    });
+    expect(lowScore.risk_level).toBe("LOW");
+    expect(lowScore.insufficient_evidence).toBe(false);
+
+    // Normal email with only local EmailHeaders/ContentAnalysis and no external TI -> UNKNOWN + LIMITED quality
+    const unknownScore = calculateScore([], 2, {
+      externalTiSuccess: 0,
+      failedSources: 1,
+      unknownSources: 1,
+    });
+    expect(unknownScore.risk_level).toBe("UNKNOWN");
+    expect(unknownScore.insufficient_evidence).toBe(true);
+    expect(unknownScore.analysis_quality).toBe("LIMITED");
+  });
+});

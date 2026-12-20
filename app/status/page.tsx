@@ -31,29 +31,34 @@ function StatusIcon({ status }: { status: string }) {
 
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
-    ONLINE: "Online",
+    ONLINE: "Connected",
     CONFIGURED: "Configured",
-    AVAILABLE_NO_KEY: "Available (rate limited)",
+    AVAILABLE_NO_KEY: "Connected (Rate Limited)",
     NOT_CONFIGURED: "Not Configured",
-    TIMEOUT: "Timeout",
+    TIMEOUT: "Failed (Timeout)",
     RATE_LIMITED: "Rate Limited",
-    INVALID_KEY: "Invalid Key",
-    UNAVAILABLE: "Unavailable",
+    INVALID_KEY: "Failed (Invalid Key)",
+    UNAVAILABLE: "Failed",
+    ERROR: "Failed",
+    API_ERROR: "Failed",
   };
-  return labels[status] ?? status;
+  return labels[status] ?? "Failed";
 }
 
-function statusColor(status: string): string {
+function statusBadgeStyle(status: string): string {
   switch (status) {
-    case "ONLINE": return "text-green-400";
-    case "CONFIGURED": return "text-cyan-400";
-    case "AVAILABLE_NO_KEY": return "text-yellow-400";
-    case "NOT_CONFIGURED": return "text-gray-500";
+    case "ONLINE":
+      return "bg-emerald-500/10 text-emerald-400 border-emerald-500/30";
+    case "CONFIGURED":
+      return "bg-cyan-500/10 text-cyan-400 border-cyan-500/30";
+    case "NOT_CONFIGURED":
+      return "bg-slate-500/10 text-slate-400 border-slate-500/30";
     case "TIMEOUT":
-    case "RATE_LIMITED": return "text-yellow-400";
-    case "INVALID_KEY":
-    case "UNAVAILABLE": return "text-red-400";
-    default: return "text-gray-400";
+    case "RATE_LIMITED":
+    case "AVAILABLE_NO_KEY":
+      return "bg-amber-500/10 text-amber-400 border-amber-500/30";
+    default:
+      return "bg-red-500/10 text-red-400 border-red-500/30";
   }
 }
 
@@ -75,7 +80,18 @@ export default function StatusPage() {
     setLoading(false);
   }
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    let active = true;
+    fetch("/api/status")
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to fetch status");
+        return res.json();
+      })
+      .then((json) => { if (active) setData(json); })
+      .catch((e) => { if (active) setError(e instanceof Error ? e.message : "Failed to fetch status"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
 
   const services = data?.services ?? [];
 
@@ -119,41 +135,43 @@ export default function StatusPage() {
           </p>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
           {loading && !data
-            ? Array.from({ length: 5 }).map((_, i) => (
+            ? Array.from({ length: 4 }).map((_, i) => (
                 <div
                   key={i}
                   className="rounded-xl p-5 shimmer"
-                  style={{ height: "120px", backgroundColor: "rgba(15,23,42,0.8)", border: "1px solid rgba(6,182,212,0.12)" }}
+                  style={{ height: "130px", backgroundColor: "rgba(15,23,42,0.8)", border: "1px solid rgba(6,182,212,0.12)" }}
                 />
               ))
             : services.map((s) => (
                 <div
                   key={s.service}
-                  className="rounded-xl p-5"
+                  className="rounded-xl p-5 flex flex-col justify-between gap-3"
                   style={{ backgroundColor: "rgba(15,23,42,0.8)", border: "1px solid rgba(6,182,212,0.12)" }}
                 >
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="font-semibold text-slate-200 text-sm">{s.service}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-100 text-base">{s.service}</span>
                     <StatusIcon status={s.status} />
                   </div>
-                  <p className={`text-lg font-bold ${statusColor(s.status)}`}>
-                    {statusLabel(s.status)}
-                  </p>
-                  {s.response_time_ms !== null && (
-                    <p className="text-xs text-slate-500 mt-1">Response: {s.response_time_ms}ms</p>
-                  )}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className={`inline-flex px-2.5 py-1 rounded-lg border text-xs font-semibold ${statusBadgeStyle(s.status)}`}>
+                      {statusLabel(s.status)}
+                    </span>
+                    {s.response_time_ms !== null && (
+                      <span className="text-xs text-slate-400 font-mono">{s.response_time_ms} ms</span>
+                    )}
+                  </div>
                   {s.error && s.status !== "NOT_CONFIGURED" && s.status !== "AVAILABLE_NO_KEY" && (
-                    <p className="text-xs text-red-400 mt-1">{s.error}</p>
+                    <p className="text-xs text-red-400">{s.error}</p>
                   )}
                   {s.status === "NOT_CONFIGURED" && (
-                    <p className="text-xs text-slate-600 mt-1">
-                      Add API key in environment variables
+                    <p className="text-xs text-slate-500">
+                      Configure server environment variable to activate this integration.
                     </p>
                   )}
                   {s.status === "AVAILABLE_NO_KEY" && (
-                    <p className="text-xs text-yellow-600 mt-1">No API key — anonymous access (rate limited)</p>
+                    <p className="text-xs text-amber-400">Anonymous access active (rate limited).</p>
                   )}
                 </div>
               ))}

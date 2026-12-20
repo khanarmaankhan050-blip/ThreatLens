@@ -22,13 +22,17 @@ export async function GET() {
     `;
     const totals = totalsRows[0] ?? { total: 0, url_count: 0, ip_count: 0, email_message_count: 0 };
 
-    // By-risk counts
+    // By-risk counts (mutually exclusive — sum always equals total)
     const riskRows = await sql`
       SELECT
-        COUNT(*) FILTER (WHERE risk_level IN ('LOW') AND NOT COALESCE(insufficient_evidence, false)) AS safe_count,
-        COUNT(*) FILTER (WHERE risk_level IN ('MEDIUM') AND NOT COALESCE(insufficient_evidence, false)) AS suspicious_count,
+        COUNT(*) FILTER (WHERE risk_level = 'LOW' AND NOT COALESCE(insufficient_evidence, false)) AS safe_count,
+        COUNT(*) FILTER (WHERE risk_level = 'MEDIUM' AND NOT COALESCE(insufficient_evidence, false)) AS suspicious_count,
         COUNT(*) FILTER (WHERE risk_level IN ('HIGH', 'CRITICAL') AND NOT COALESCE(insufficient_evidence, false)) AS malicious_count,
-        COUNT(*) FILTER (WHERE COALESCE(insufficient_evidence, false) = true OR risk_level IS NULL) AS unknown_count
+        COUNT(*) FILTER (
+          WHERE COALESCE(insufficient_evidence, false) = true
+             OR risk_level IS NULL
+             OR risk_level NOT IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')
+        ) AS unknown_count
       FROM analyses
     `;
     const risks = riskRows[0] ?? { safe_count: 0, suspicious_count: 0, malicious_count: 0, unknown_count: 0 };

@@ -1,6 +1,22 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { Settings, Trash2, AlertCircle, CheckCircle } from "lucide-react";
+
+const HISTORY_PREF_KEY = "threatlens_store_history";
+const HISTORY_PREF_EVENT = "threatlens-history-pref-changed";
+
+function subscribeHistoryPref(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(HISTORY_PREF_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(HISTORY_PREF_EVENT, callback);
+  };
+}
+
+function getHistoryPrefSnapshot(): boolean {
+  return localStorage.getItem(HISTORY_PREF_KEY) !== "false";
+}
 
 const sectionStyle = {
   backgroundColor: "rgba(15,23,42,0.8)",
@@ -29,21 +45,24 @@ export default function SettingsPage() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearStatus, setClearStatus] = useState<"idle" | "success" | "error">("idle");
   const [sources, setSources] = useState<SourceStatus[]>([]);
-  const [storeHistory, setStoreHistory] = useState(true);
+  const storeHistory = useSyncExternalStore(
+    subscribeHistoryPref,
+    getHistoryPrefSnapshot,
+    () => true
+  );
 
   useEffect(() => {
-    const stored = localStorage.getItem("threatlens_store_history");
-    if (stored !== null) setStoreHistory(stored === "true");
-
+    let active = true;
     fetch("/api/status")
       .then((r) => r.json())
-      .then((d) => setSources(d.services ?? []))
+      .then((d) => { if (active) setSources(d.services ?? []); })
       .catch(() => {});
+    return () => { active = false; };
   }, []);
 
   function toggleStoreHistory(val: boolean) {
-    setStoreHistory(val);
-    localStorage.setItem("threatlens_store_history", String(val));
+    localStorage.setItem(HISTORY_PREF_KEY, String(val));
+    window.dispatchEvent(new Event(HISTORY_PREF_EVENT));
   }
 
   async function clearHistory() {
@@ -69,15 +88,16 @@ export default function SettingsPage() {
 
   function statusLabel(status: string) {
     const map: Record<string, string> = {
-      ONLINE: "Online",
+      ONLINE: "Connected",
       CONFIGURED: "Configured",
       NOT_CONFIGURED: "Not Configured",
-      AVAILABLE_NO_KEY: "Available (rate limited)",
-      TIMEOUT: "Timeout",
-      UNAVAILABLE: "Unavailable",
-      INVALID_KEY: "Invalid Key",
+      AVAILABLE_NO_KEY: "Connected (Rate Limited)",
+      TIMEOUT: "Failed (Timeout)",
+      RATE_LIMITED: "Rate Limited",
+      UNAVAILABLE: "Failed",
+      INVALID_KEY: "Failed (Invalid Key)",
     };
-    return map[status] ?? status;
+    return map[status] ?? "Failed";
   }
 
   return (

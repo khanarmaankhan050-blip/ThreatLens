@@ -289,6 +289,92 @@ export function SourceCard({ result }: SourceCardProps) {
           );
         })()}
 
+        {/* IPClassification (Documentation / Non-routable) */}
+        {result.source === "IPClassification" && (() => {
+          const rangeLabel = str(raw, "range_label");
+          const note = str(raw, "note");
+          return (
+            <>
+              {rangeLabel && <StatRow label="Range" value={rangeLabel} valueColor="text-amber-400" />}
+              <StatRow label="Routable" value="No (Special-Use)" valueColor="text-slate-400" />
+              {note && <p className="text-slate-400 text-xs pt-1 leading-relaxed">{note}</p>}
+            </>
+          );
+        })()}
+
+        {/* EmailHeaders */}
+        {result.source === "EmailHeaders" && (() => {
+          const spf = str(raw, "spf") ?? "UNKNOWN";
+          const dkim = str(raw, "dkim") ?? "UNKNOWN";
+          const dmarc = str(raw, "dmarc") ?? "UNKNOWN";
+          const mismatch = bool(raw, "reply_to_mismatch");
+          const authColor = (v: string) =>
+            v === "PASS" ? "text-green-400" : v === "FAIL" ? "text-red-400" : v === "SOFTFAIL" ? "text-yellow-400" : "text-slate-400";
+          return (
+            <>
+              <StatRow label="SPF" value={spf} valueColor={authColor(spf)} />
+              <StatRow label="DKIM" value={dkim} valueColor={authColor(dkim)} />
+              <StatRow label="DMARC" value={dmarc} valueColor={authColor(dmarc)} />
+              {mismatch !== null && (
+                <StatRow label="Reply-To Match" value={mismatch ? "Mismatch" : "Aligned / N/A"} valueColor={mismatch ? "text-yellow-400" : "text-slate-300"} />
+              )}
+            </>
+          );
+        })()}
+
+        {/* ContentAnalysis */}
+        {result.source === "ContentAnalysis" && (() => {
+          const total = num(raw, "total_signals") ?? 0;
+          const urg = num(raw, "urgency_count") ?? 0;
+          const cred = bool(raw, "credential_request");
+          const otp = bool(raw, "otp_request");
+          const pay = bool(raw, "suspicious_payment");
+          const threat = bool(raw, "account_threat");
+          const se = bool(raw, "social_engineering");
+          const att = arr(raw, "attachment_references");
+          return (
+            <>
+              <StatRow label="Signals Detected" value={String(total)} valueColor={total > 0 ? "text-yellow-400" : "text-green-400"} />
+              {urg > 0 && <StatRow label="Urgency" value={`${urg} pattern(s)`} valueColor="text-yellow-400" />}
+              {cred && <StatRow label="Credential Ask" value="Detected" valueColor="text-yellow-400" />}
+              {otp && <StatRow label="OTP Request" value="Detected" valueColor="text-yellow-400" />}
+              {pay && <StatRow label="Payment Lure" value="Detected" valueColor="text-yellow-400" />}
+              {threat && <StatRow label="Account Threat" value="Detected" valueColor="text-yellow-400" />}
+              {se && <StatRow label="Social Eng." value="Detected" valueColor="text-yellow-400" />}
+              {att && att.length > 0 && <StatRow label="Attachments" value={att.slice(0, 2).join(", ")} valueColor="text-yellow-400" />}
+              {total === 0 && <p className="text-slate-400 text-xs pt-0.5">No suspicious subject/body patterns detected.</p>}
+            </>
+          );
+        })()}
+
+        {/* DNS */}
+        {result.source === "DNS" && (() => {
+          const domain = str(raw, "domain");
+          const hasSpf = bool(raw, "has_spf_record");
+          const hasDmarc = bool(raw, "has_dmarc_record");
+          const mx = arr(raw, "mx_records");
+          return (
+            <>
+              {domain && <StatRow label="Domain" value={domain} valueColor="text-slate-300" />}
+              {mx && <StatRow label="MX Records" value={mx.length > 0 ? `${mx.length} found` : "None"} valueColor={mx.length > 0 ? "text-slate-300" : "text-yellow-400"} />}
+              {hasSpf !== null && <StatRow label="SPF DNS Policy" value={hasSpf ? "Present" : "Missing"} valueColor={hasSpf ? "text-cyan-400" : "text-slate-400"} />}
+              {hasDmarc !== null && <StatRow label="DMARC DNS Policy" value={hasDmarc ? "Present" : "Missing"} valueColor={hasDmarc ? "text-cyan-400" : "text-slate-400"} />}
+            </>
+          );
+        })()}
+
+        {/* URLPatterns */}
+        {result.source === "URLPatterns" && (() => {
+          const indicators = arr(raw, "indicators");
+          return indicators && indicators.length > 0 ? (
+            <ul className="space-y-1 text-amber-300 text-xs">
+              {indicators.slice(0, 4).map((ind, idx) => (
+                <li key={idx}>• {ind}</li>
+              ))}
+            </ul>
+          ) : null;
+        })()}
+
         {/* Error / unconfigured state */}
         {result.status !== "ANALYZED" && result.status !== "NO_MATCH" && result.status !== "NOT_LISTED" && (
           <div className="pt-1">

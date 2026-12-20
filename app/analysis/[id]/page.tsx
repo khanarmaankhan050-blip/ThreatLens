@@ -22,6 +22,19 @@ export default function AnalysisPage() {
     let cancelled = false;
 
     async function fetchWithRetry() {
+      // If user disabled persistent history in Settings, load ephemeral result from sessionStorage
+      if (typeof window !== "undefined" && id.startsWith("ephemeral-")) {
+        const cached = window.sessionStorage.getItem(`threatlens_ephemeral_${id}`);
+        if (cached) {
+          try {
+            if (!cancelled) setResult(JSON.parse(cached) as AnalysisResult);
+            return;
+          } catch {
+            // fall through to API fetch
+          }
+        }
+      }
+
       // First attempt
       try {
         const data = await getAnalysis(id);
@@ -136,6 +149,56 @@ export default function AnalysisPage() {
               </p>
             </div>
 
+            {/* Source Highlights: VirusTotal Ratio & AbuseIPDB Confidence (distinct from overall Threat Score) */}
+            {(() => {
+              const vt = result.sources.find((s) => s.source === "VirusTotal");
+              const abuse = result.sources.find((s) => s.source === "AbuseIPDB");
+              if (!vt && !abuse) return null;
+              const vtRaw = (vt?.raw_summary ?? {}) as Record<string, unknown>;
+              const vtMal = typeof vtRaw.malicious === "number" ? vtRaw.malicious : null;
+              const vtTotal = typeof vtRaw.total_engines === "number" ? vtRaw.total_engines : null;
+              const abuseRaw = (abuse?.raw_summary ?? {}) as Record<string, unknown>;
+              const abuseConf = typeof abuseRaw.abuse_confidence_score === "number" ? abuseRaw.abuse_confidence_score : null;
+              const abuseReports = typeof abuseRaw.total_reports === "number" ? abuseRaw.total_reports : null;
+
+              return (
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {vt && (
+                    <div className="rounded-xl p-4"
+                      style={{ backgroundColor: "rgba(15, 23, 42, 0.8)", border: "1px solid rgba(6,182,212,0.12)" }}>
+                      <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">VirusTotal Detection Ratio</p>
+                      {vt.status === "ANALYZED" && vtMal !== null && vtTotal !== null && vtTotal > 0 ? (
+                        <p className={`text-lg font-bold ${vtMal >= 3 ? "text-red-400" : vtMal > 0 ? "text-amber-400" : "text-emerald-400"}`}>
+                          {vtMal} / {vtTotal} vendors flagged
+                        </p>
+                      ) : vt.finding === "not_found" ? (
+                        <p className="text-sm font-semibold text-slate-300">Not found in VirusTotal</p>
+                      ) : (
+                        <p className="text-sm font-semibold text-red-400">{vt.error ?? "Unavailable"}</p>
+                      )}
+                      <p className="text-[11px] text-slate-500 mt-1">Independent vendor count (not the overall Threat Score)</p>
+                    </div>
+                  )}
+                  {abuse && (
+                    <div className="rounded-xl p-4"
+                      style={{ backgroundColor: "rgba(15, 23, 42, 0.8)", border: "1px solid rgba(6,182,212,0.12)" }}>
+                      <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">AbuseIPDB Confidence</p>
+                      {abuse.status === "ANALYZED" && abuseConf !== null ? (
+                        <p className={`text-lg font-bold ${abuseConf >= 50 ? "text-red-400" : abuseConf >= 20 ? "text-amber-400" : "text-emerald-400"}`}>
+                          {abuseConf}% abuse confidence
+                        </p>
+                      ) : (
+                        <p className="text-sm font-semibold text-red-400">{abuse.error ?? "Unavailable"}</p>
+                      )}
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {abuseReports !== null ? `Based on ${abuseReports} abuse report${abuseReports === 1 ? "" : "s"}` : "Community abuse telemetry"}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Analysis note */}
             {result.analysis_note && (
               <div className="sm:col-span-2 rounded-xl p-4 flex items-start gap-2"
@@ -246,8 +309,15 @@ export default function AnalysisPage() {
 
                 {/* Email auth */}
                 {result.email_auth && (
-                  <DetailPanel title="Email Authentication">
-                    <EmailAuthTable auth={result.email_auth} />
+                  <DetailPanel title="Email Authentication (SPF, DKIM, DMARC)">
+                    <EmailAuthTable auth={result.email_auth} dns={result.dns} />
+                  </DetailPanel>
+                )}
+
+                {/* Email body analysis */}
+                {result.email_auth?.body_analysis && (
+                  <DetailPanel title="Email Subject & Body Analysis">
+                    <EmailBodyTable body={result.email_auth.body_analysis} />
                   </DetailPanel>
                 )}
               </div>
@@ -360,23 +430,35 @@ function RedirectTable({ chain }: { chain: NonNullable<AnalysisResult["redirect_
   );
 }
 
-function EmailAuthTable({ auth }: { auth: NonNullable<AnalysisResult["email_auth"]> }) {
-  const authColors = {
+function EmailAuthTable({ auth, dns }: { auth: NonNullable<AnalysisResult["email_auth"]>; dns: AnalysisResult["dns"] }) {
+  const authColors: Record<string, string> = {
     PASS: "text-green-400",
     FAIL: "text-red-400",
     SOFTFAIL: "text-yellow-400",
-    NEUTRAL: "text-slate-400",
+    NEUTRAL: "text-slate-300",
     NONE: "text-slate-400",
+    UNKNOWN: "text-slate-500",
   };
-  function authColor(v: string | null) {
+  function authColor(v: string | null | undefined) {
     if (!v) return "text-slate-500";
-    return (authColors as Record<string, string>)[v.toUpperCase()] ?? "text-slate-400";
+    return authColors[v.toUpperCase()] ?? "text-slate-400";
   }
+  const spf = auth.spf ?? "UNKNOWN";
+  const dkim = auth.dkim ?? "UNKNOWN";
+  const dmarc = auth.dmarc ?? "UNKNOWN";
+
   return (
-    <div className="space-y-2 text-sm">
-      {auth.spf && <Row label="SPF" value={auth.spf} color={authColor(auth.spf)} />}
-      {auth.dkim && <Row label="DKIM" value={auth.dkim} color={authColor(auth.dkim)} />}
-      {auth.dmarc && <Row label="DMARC" value={auth.dmarc} color={authColor(auth.dmarc)} />}
+    <div className="space-y-2.5 text-sm">
+      <Row label="SPF Status" value={spf} color={authColor(spf)} />
+      <Row label="DKIM Status" value={dkim} color={authColor(dkim)} />
+      <Row label="DMARC Status" value={dmarc} color={authColor(dmarc)} />
+      {typeof auth.dkim_signature_present === "boolean" && (
+        <Row
+          label="DKIM-Signature"
+          value={auth.dkim_signature_present ? "Header present (verification tracked separately)" : "Header not present"}
+          color="text-slate-400"
+        />
+      )}
       {auth.from_domain && <Row label="From Domain" value={auth.from_domain} />}
       {auth.reply_to_domain && (
         <Row
@@ -392,6 +474,69 @@ function EmailAuthTable({ auth }: { auth: NonNullable<AnalysisResult["email_auth
         </div>
       )}
       {auth.sender_ip && <Row label="Sender IP" value={auth.sender_ip} />}
+      {dns && (
+        <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+          <Row
+            label="DNS SPF Policy"
+            value={dns.spf_record ? "Record published" : "No SPF DNS record found"}
+            color={dns.spf_record ? "text-cyan-400" : "text-slate-400"}
+          />
+          <Row
+            label="DNS DMARC Policy"
+            value={dns.dmarc_record ? "Record published" : "No DMARC DNS record found"}
+            color={dns.dmarc_record ? "text-cyan-400" : "text-slate-400"}
+          />
+          <p className="text-[11px] text-slate-500">
+            Note: DNS policy records show domain configuration only — ThreatLens never marks SPF/DKIM/DMARC as PASS solely from DNS records.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EmailBodyTable({ body }: { body: NonNullable<NonNullable<AnalysisResult["email_auth"]>["body_analysis"]> }) {
+  const flagRow = (label: string, active: boolean, activeText = "Detected") => (
+    <Row
+      label={label}
+      value={active ? activeText : "Not detected"}
+      color={active ? "text-yellow-400" : "text-slate-400"}
+    />
+  );
+
+  return (
+    <div className="space-y-2 text-sm">
+      {body.subject && <Row label="Subject" value={body.subject} />}
+      <Row
+        label="Urgency Signals"
+        value={body.urgency_count > 0 ? `${body.urgency_count} pattern(s) detected` : "None detected"}
+        color={body.urgency_count > 0 ? "text-yellow-400" : "text-slate-400"}
+      />
+      {flagRow("Credential Request", body.credential_request)}
+      {flagRow("OTP / Code Request", body.otp_request)}
+      {flagRow("Financial / Payment", body.suspicious_payment)}
+      {flagRow("Account Threat", body.account_threat)}
+      {flagRow("Social Engineering", body.social_engineering)}
+      {flagRow("Suspicious Instructions", body.suspicious_instruction)}
+      <Row
+        label="Attachments"
+        value={body.attachment_references.length > 0 ? body.attachment_references.join(", ") : "None detected"}
+        color={body.attachment_references.length > 0 ? "text-yellow-400" : "text-slate-400"}
+      />
+      {body.impersonation_brands.length > 0 && (
+        <Row label="Brand Mentions" value={body.impersonation_brands.join(", ")} color="text-cyan-400" />
+      )}
+      {body.suspicious_urls.length > 0 && (
+        <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+          <p className="text-xs font-semibold text-amber-400">Suspicious URLs Found in Body:</p>
+          {body.suspicious_urls.map((u, idx) => (
+            <div key={idx} className="rounded-lg p-2.5 text-xs bg-slate-900/70 border border-amber-500/20">
+              <p className="font-mono text-slate-200 break-all">{u.url}</p>
+              <p className="text-amber-300 mt-1">{u.indicators.join(" • ")}</p>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

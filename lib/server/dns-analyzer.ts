@@ -1,4 +1,4 @@
-import { resolve, Resolver } from "dns/promises";
+import { Resolver } from "dns/promises";
 
 export interface DnsResult {
   a_records: string[];

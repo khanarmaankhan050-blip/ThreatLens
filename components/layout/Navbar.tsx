@@ -1,36 +1,34 @@
 "use client";
 import Link from "next/link";
-import { Shield, Activity, Menu, X, Home, LayoutDashboard, Settings } from "lucide-react";
-import { useState, useEffect } from "react";
+import { Shield, Activity, Menu, X, Home, LayoutDashboard, History, Settings } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
 
 const links = [
   { href: "/", label: "Home", icon: Home },
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/history", label: "Scan History", icon: History },
   { href: "/status", label: "API Status", icon: Activity },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
+const DESKTOP_MQ = "(min-width: 768px)";
+const emptySubscribe = () => () => {};
+
+function subscribeDesktop(callback: () => void) {
+  const mq = window.matchMedia(DESKTOP_MQ);
+  mq.addEventListener("change", callback);
+  return () => mq.removeEventListener("change", callback);
+}
+
 export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  // mounted tracks whether we're on the client after hydration
-  const [mounted, setMounted] = useState(false);
-  // isDesktop is only meaningful after mount
-  const [isDesktop, setIsDesktop] = useState(false);
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktop,
+    () => window.matchMedia(DESKTOP_MQ).matches,
+    () => true
+  );
 
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 768px)");
-    const update = () => {
-      setIsDesktop(mq.matches);
-      if (mq.matches) setMobileOpen(false);
-    };
-    update();
-    setMounted(true);
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-
-  // SSR + pre-mount: show desktop nav by default (avoids layout shift on desktop).
-  // suppressHydrationWarning on <nav> silences Dark Reader attribute diffs.
   const showDesktop = !mounted || isDesktop;
   const showMobile = mounted && !isDesktop;
 

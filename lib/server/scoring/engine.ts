@@ -14,6 +14,22 @@ export interface EvidenceItem {
 export type RiskLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "UNKNOWN";
 export type AnalysisQuality = "HIGH" | "MEDIUM" | "LIMITED";
 
+export interface QualityContext {
+  totalQueried?: number;
+  failedSources?: number;
+  unknownSources?: number;
+  nonRoutable?: boolean;
+  externalTiSuccess?: number;
+}
+
+export interface ScoreBreakdown {
+  malicious_points: number;
+  suspicious_points: number;
+  benign_points: number;
+  total_points: number;
+  deduplicated_count: number;
+}
+
 export interface ScoreResult {
   safe: number;
   suspicious: number;
@@ -22,31 +38,91 @@ export interface ScoreResult {
   analysis_quality: AnalysisQuality;
   insufficient_evidence: boolean;
   successful_sources: number;
+  breakdown?: ScoreBreakdown;
 }
 
-export function determineRiskLevel(maliciousPct: number, suspiciousPct: number): RiskLevel {
+export function determineRiskLevel(
+  maliciousPct: number,
+  suspiciousPct: number,
+  hasConfirmedMalicious = maliciousPct > 0
+): RiskLevel {
   const combinedScore = maliciousPct + suspiciousPct * 0.5;
+  if (!hasConfirmedMalicious) {
+    // Suspicious indicators alone (without confirmed malicious evidence)
+    // must NEVER be classified as MALICIOUS (HIGH/CRITICAL).
+    if (combinedScore >= weights.RISK_MEDIUM_THRESHOLD) return "MEDIUM";
+    return "LOW";
+  }
   if (combinedScore >= weights.RISK_CRITICAL_THRESHOLD) return "CRITICAL";
   if (combinedScore >= weights.RISK_HIGH_THRESHOLD) return "HIGH";
   if (combinedScore >= weights.RISK_MEDIUM_THRESHOLD) return "MEDIUM";
   return "LOW";
 }
 
-export function determineQuality(successfulSources: number): AnalysisQuality {
-  if (successfulSources >= weights.QUALITY_HIGH_MIN_SOURCES) return "HIGH";
-  if (successfulSources >= weights.QUALITY_MEDIUM_MIN_SOURCES) return "MEDIUM";
+export function determineQuality(
+  successfulSources: number,
+  context?: QualityContext
+): AnalysisQuality {
+  if (context?.nonRoutable || successfulSources < weights.QUALITY_MEDIUM_MIN_SOURCES) {
+    return "LIMITED";
+  }
+
+  if (typeof context?.externalTiSuccess === "number" && context.externalTiSuccess === 0) {
+    return "LIMITED";
+  }
+
+  const failed = context?.failedSources ?? 0;
+  const unknown = context?.unknownSources ?? 0;
+
+  // High error rate or mostly unknown/unverified sources lowers confidence
+  if (failed > successfulSources || unknown >= successfulSources) {
+    return successfulSources >= 1 ? "MEDIUM" : "LIMITED";
+  }
+
+  const hasEnoughExternalTi =
+    typeof context?.externalTiSuccess !== "number" || context.externalTiSuccess >= 2;
+
+  if (successfulSources >= weights.QUALITY_HIGH_MIN_SOURCES && failed <= 1 && hasEnoughExternalTi) {
+    return "HIGH";
+  }
+  if (successfulSources >= weights.QUALITY_MEDIUM_MIN_SOURCES) {
+    return "MEDIUM";
+  }
   return "LIMITED";
+}
+
+export function deduplicateEvidence(evidence: EvidenceItem[]): {
+  items: EvidenceItem[];
+  removed: number;
+} {
+  const seen = new Set<string>();
+  const items: EvidenceItem[] = [];
+  let removed = 0;
+
+  for (const item of evidence) {
+    const key = `${item.source.toLowerCase()}::${item.evidence_type}::${item.description.trim().toLowerCase()}`;
+    if (seen.has(key)) {
+      removed++;
+      continue;
+    }
+    seen.add(key);
+    items.push(item);
+  }
+  return { items, removed };
 }
 
 export function calculateScore(
   evidence: EvidenceItem[],
-  successfulSources: number
+  successfulSources: number,
+  qualityContext?: QualityContext
 ): ScoreResult {
+  const { items: uniqueEvidence, removed } = deduplicateEvidence(evidence);
+
   let maliciousPoints = 0;
   let suspiciousPoints = 0;
   let safePoints = 0;
 
-  for (const item of evidence) {
+  for (const item of uniqueEvidence) {
     switch (item.evidence_type) {
       case "malicious":
         maliciousPoints += item.weight;
@@ -62,6 +138,7 @@ export function calculateScore(
   }
 
   const total = maliciousPoints + suspiciousPoints + safePoints;
+  const quality = determineQuality(successfulSources, qualityContext);
 
   if (total === 0) {
     return {
@@ -69,59 +146,81 @@ export function calculateScore(
       suspicious: 0,
       malicious: 0,
       risk_level: "UNKNOWN",
-      analysis_quality: determineQuality(successfulSources),
+      analysis_quality: quality,
       insufficient_evidence: true,
       successful_sources: successfulSources,
+      breakdown: {
+        malicious_points: 0,
+        suspicious_points: 0,
+        benign_points: 0,
+        total_points: 0,
+        deduplicated_count: removed,
+      },
     };
   }
 
   const safePct = Math.round((safePoints / total) * 100);
   const suspiciousPct = Math.round((suspiciousPoints / total) * 100);
-  const maliciousPct = 100 - safePct - suspiciousPct; // ensure sum = exactly 100
+  const maliciousPct = Math.max(0, 100 - safePct - suspiciousPct); // ensure sum = 100
 
   return {
     safe: safePct,
     suspicious: suspiciousPct,
     malicious: maliciousPct,
-    risk_level: determineRiskLevel(maliciousPct, suspiciousPct),
-    analysis_quality: determineQuality(successfulSources),
+    risk_level: determineRiskLevel(maliciousPct, suspiciousPct, maliciousPoints > 0),
+    analysis_quality: quality,
     insufficient_evidence: false,
     successful_sources: successfulSources,
+    breakdown: {
+      malicious_points: maliciousPoints,
+      suspicious_points: suspiciousPoints,
+      benign_points: safePoints,
+      total_points: total,
+      deduplicated_count: removed,
+    },
   };
+}
+
+export interface EvidenceOptions {
+  /** When true (e.g. unreachable/DNS-failed URL), missing matches do NOT award benign points. */
+  suppressBenign?: boolean;
 }
 
 /**
  * Convert an IntegrationResult into proportional weighted EvidenceItems.
- * Avoids binary 100%/0% collapse by accounting for engine ratios, vendor counts,
- * and continuous confidence values.
+ * Distinguishes unknown/not-found reputation from confirmed clean evidence.
  */
-export function integrationToEvidence(result: IntegrationResult): EvidenceItem[] {
+export function integrationToEvidence(
+  result: IntegrationResult,
+  options: EvidenceOptions = {}
+): EvidenceItem[] {
   const now = new Date().toISOString();
   if (result.status !== "ANALYZED" && result.status !== "NO_MATCH" && result.status !== "NOT_LISTED") {
     return [];
   }
 
+  const suppressBenign = Boolean(options.suppressBenign);
   const items: EvidenceItem[] = [];
 
   if (result.source === "VirusTotal" && result.raw_summary) {
-    if (result.finding === "not_found") {
-      items.push({
-        evidence_type: "benign",
-        source: result.source,
-        description: "Not found in VirusTotal database (no prior detections)",
-        weight: 10,
-        timestamp: now,
-      });
-      return items;
-    }
-
     const mal = (result.raw_summary.malicious as number) ?? 0;
     const sus = (result.raw_summary.suspicious as number) ?? 0;
     const harm = (result.raw_summary.harmless as number) ?? 0;
     const undet = (result.raw_summary.undetected as number) ?? 0;
     const total = (result.raw_summary.total_engines as number) || mal + sus + harm + undet;
-    const cleanCount = harm + undet;
 
+    if (result.finding === "not_found" || total === 0) {
+      items.push({
+        evidence_type: "informational",
+        source: result.source,
+        description: "No scan record in VirusTotal database (reputation unknown — not treated as clean)",
+        weight: 0,
+        timestamp: now,
+      });
+      return items;
+    }
+
+    const cleanCount = harm + undet;
     const flagged = Array.isArray(result.raw_summary.flagged_vendors)
       ? (result.raw_summary.flagged_vendors as Array<{ engine: string; category: string }>)
       : [];
@@ -130,7 +229,7 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
       .slice(0, 4)
       .map((v) => v.engine);
     const vendorSuffix = malVendors.length > 0 ? ` (${malVendors.join(", ")})` : "";
-    const ratioLabel = total > 0 ? `${mal} of ${total}` : String(mal);
+    const ratioLabel = `${mal} of ${total}`;
 
     if (mal >= weights.VIRUSTOTAL_MALICIOUS_THRESHOLD) {
       const scaledMalWeight = Math.min(45, 24 + mal * 2);
@@ -152,29 +251,26 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
     }
 
     if (sus > 0) {
-      const susLabel = total > 0 ? `${sus} of ${total}` : String(sus);
       items.push({
         evidence_type: "suspicious",
         source: result.source,
-        description: `${susLabel} security engines reported suspicious`,
+        description: `${sus} of ${total} security engines reported suspicious`,
         weight: Math.min(20, 6 + sus * 3),
         timestamp: now,
       });
     }
 
     if (mal === 0 && sus === 0 && result.finding === "clean") {
-      items.push({
-        evidence_type: "benign",
-        source: result.source,
-        description: total > 0
-          ? `0 of ${total} security engines detected threats in VirusTotal`
-          : "No malicious detections in VirusTotal",
-        weight: weights.VIRUSTOTAL_CLEAN_WEIGHT,
-        timestamp: now,
-      });
-    } else if (cleanCount > 0 && total > 0) {
-      // Temper low detection ratios (e.g., 6/92 malicious with 84/92 clean) so the
-      // risk distribution reflects vendor disagreement instead of collapsing to 100%/0%.
+      if (!suppressBenign) {
+        items.push({
+          evidence_type: "benign",
+          source: result.source,
+          description: `0 of ${total} security engines detected threats in VirusTotal`,
+          weight: weights.VIRUSTOTAL_CLEAN_WEIGHT,
+          timestamp: now,
+        });
+      }
+    } else if (cleanCount > 0 && !suppressBenign) {
       const cleanShare = cleanCount / total;
       const malShare = mal / total;
       const cleanWeight = Math.round(cleanShare * 15 * Math.max(0, 1 - malShare * 4));
@@ -199,7 +295,7 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
         weight: weights.GSB_MATCH_WEIGHT,
         timestamp: now,
       });
-    } else if (result.status === "NO_MATCH") {
+    } else if (result.status === "NO_MATCH" && !suppressBenign) {
       items.push({
         evidence_type: "benign",
         source: result.source,
@@ -229,7 +325,7 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
         weight: 20,
         timestamp: now,
       });
-    } else if (result.status === "NOT_LISTED") {
+    } else if (result.status === "NOT_LISTED" && !suppressBenign) {
       items.push({
         evidence_type: "benign",
         source: result.source,
@@ -243,7 +339,7 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
   if (result.source === "AbuseIPDB" && result.confidence !== null) {
     const conf = result.confidence;
     const reports = (result.raw_summary?.total_reports as number) ?? 0;
-    const reportNote = reports > 0 ? ` (${reports} reports)` : "";
+    const reportNote = ` (${reports} report${reports === 1 ? "" : "s"})`;
 
     if (conf >= weights.ABUSEIPDB_HIGH_CONFIDENCE_THRESHOLD) {
       items.push({
@@ -253,7 +349,7 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
         weight: Math.max(15, Math.round((conf / 100) * weights.ABUSEIPDB_HIGH_WEIGHT)),
         timestamp: now,
       });
-      if (conf < 85) {
+      if (conf < 85 && !suppressBenign) {
         const cleanWeight = Math.round(((100 - conf) / 100) * 10);
         if (cleanWeight > 0) {
           items.push({
@@ -273,13 +369,15 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
         weight: Math.max(6, Math.round((conf / 100) * 25)),
         timestamp: now,
       });
-      items.push({
-        evidence_type: "benign",
-        source: result.source,
-        description: `Low-to-moderate abuse confidence (${100 - conf}% non-abusive margin)`,
-        weight: Math.max(4, Math.round(((100 - conf) / 100) * 12)),
-        timestamp: now,
-      });
+      if (!suppressBenign) {
+        items.push({
+          evidence_type: "benign",
+          source: result.source,
+          description: `Moderate abuse confidence (${100 - conf}% non-abusive margin)`,
+          weight: Math.max(4, Math.round(((100 - conf) / 100) * 12)),
+          timestamp: now,
+        });
+      }
     } else if (conf > 0) {
       items.push({
         evidence_type: "suspicious",
@@ -288,21 +386,37 @@ export function integrationToEvidence(result: IntegrationResult): EvidenceItem[]
         weight: Math.max(1, Math.round((conf / 100) * 15)),
         timestamp: now,
       });
-      items.push({
-        evidence_type: "benign",
-        source: result.source,
-        description: `Low AbuseIPDB risk (${conf}% confidence)`,
-        weight: Math.max(5, Math.round(((100 - conf) / 100) * 15)),
-        timestamp: now,
-      });
+      if (!suppressBenign) {
+        items.push({
+          evidence_type: "benign",
+          source: result.source,
+          description: `Low AbuseIPDB risk (${conf}% confidence${reportNote})`,
+          weight: Math.max(5, Math.round(((100 - conf) / 100) * 15)),
+          timestamp: now,
+        });
+      }
     } else {
-      items.push({
-        evidence_type: "benign",
-        source: result.source,
-        description: `AbuseIPDB confidence score: 0% (no abuse reports)`,
-        weight: 15,
-        timestamp: now,
-      });
+      // 0% abuse confidence: explicitly distinguish 0 reports from historical reports > 0
+      if (reports > 0) {
+        items.push({
+          evidence_type: "informational",
+          source: result.source,
+          description: `AbuseIPDB confidence is 0%, though ${reports} historical report${reports === 1 ? "" : "s"} exist`,
+          weight: 0,
+          timestamp: now,
+        });
+      }
+      if (!suppressBenign) {
+        items.push({
+          evidence_type: "benign",
+          source: result.source,
+          description: reports > 0
+            ? `AbuseIPDB confidence score: 0% (${reports} historical report${reports === 1 ? "" : "s"})`
+            : "AbuseIPDB confidence score: 0% (0 abuse reports)",
+          weight: reports > 0 ? 10 : 15,
+          timestamp: now,
+        });
+      }
     }
   }
 

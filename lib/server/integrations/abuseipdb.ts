@@ -83,22 +83,33 @@ export async function analyzeWithAbuseIPDB(
   }
 
   const d = data?.data as Record<string, unknown> | undefined;
-  if (!d) {
-    return errorResult("AbuseIPDB", ip, "ip", "API_ERROR", "Unexpected response structure");
+  if (
+    !d ||
+    typeof d !== "object" ||
+    typeof d.abuseConfidenceScore !== "number" ||
+    !Number.isFinite(d.abuseConfidenceScore) ||
+    d.abuseConfidenceScore < 0 ||
+    d.abuseConfidenceScore > 100
+  ) {
+    return errorResult("AbuseIPDB", ip, "ip", "API_ERROR", "Unexpected or invalid AbuseIPDB response structure");
   }
 
-  const abuseScore = d.abuseConfidenceScore as number ?? 0;
-  const totalReports = d.totalReports as number ?? 0;
-  const lastReported = d.lastReportedAt as string | null ?? null;
-  const countryCode = d.countryCode as string | null ?? null;
-  const isp = d.isp as string | null ?? null;
-  const usageType = d.usageType as string | null ?? null;
-  const domain = d.domain as string | null ?? null;
+  const abuseScore = Math.round(d.abuseConfidenceScore);
+  const totalReports =
+    typeof d.totalReports === "number" && Number.isFinite(d.totalReports) && d.totalReports >= 0
+      ? Math.round(d.totalReports)
+      : 0;
+  const lastReported = typeof d.lastReportedAt === "string" ? d.lastReportedAt : null;
+  const countryCode = typeof d.countryCode === "string" ? d.countryCode : null;
+  const isp = typeof d.isp === "string" ? d.isp : null;
+  const usageType = typeof d.usageType === "string" ? d.usageType : null;
+  const domain = typeof d.domain === "string" ? d.domain : null;
   const isTor = Boolean(d.isTor);
   const distinctUsers = typeof d.numDistinctUsers === "number" ? d.numDistinctUsers : null;
-  const categories = d.reports
-    ? (d.reports as Array<{ categories: number[] }>)
-        .flatMap((r) => r.categories)
+  const categories = Array.isArray(d.reports)
+    ? (d.reports as Array<{ categories?: unknown }>)
+        .flatMap((r) => (Array.isArray(r?.categories) ? r.categories : []))
+        .filter((c): c is number => typeof c === "number")
         .map((c) => CATEGORY_NAMES[c] ?? `Category ${c}`)
     : [];
   const uniqueCategories = [...new Set(categories)];

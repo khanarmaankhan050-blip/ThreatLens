@@ -1,4 +1,4 @@
-import { validateUrlForFetching, isPrivateIP } from "./ssrf-guard";
+import { validateUrlForFetching } from "./ssrf-guard";
 
 export interface RedirectHop {
   url: string;

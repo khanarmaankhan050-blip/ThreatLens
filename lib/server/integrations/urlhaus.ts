@@ -14,7 +14,6 @@
 
 import {
   IntegrationResult,
-  notConfigured,
   timeoutResult,
   errorResult,
   handleHttpStatus,

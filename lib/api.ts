@@ -29,15 +29,20 @@ export async function analyzeIndicator(
 ): Promise<AnalysisResult> {
   // Convert email_message underscore to hyphen for URL path (route handles both)
   const routeType = type === "email_message" ? "email_message" : type;
-  // Email analysis involves multi-step checks (DNS, AbuseIPDB, URL scanning, Gemini AI)
+  // Email analysis involves multi-step checks (DNS, AbuseIPDB, URL scanning)
   // Use a longer timeout for email vs URL/IP
   const timeoutMs = type === "email_message" ? 90000 : 60000;
+  const saveHistory =
+    typeof window === "undefined"
+      ? true
+      : window.localStorage.getItem("threatlens_store_history") !== "false";
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE}/api/analyze/${routeType}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ indicator }),
+      body: JSON.stringify({ indicator, save_history: saveHistory }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -46,7 +51,15 @@ export async function analyzeIndicator(
     }
     throw err;
   }
-  return handleResponse<AnalysisResult>(res);
+  const result = await handleResponse<AnalysisResult>(res);
+  if (!saveHistory && typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(`threatlens_ephemeral_${result.id}`, JSON.stringify(result));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return result;
 }
 
 export async function getAnalysis(id: string): Promise<AnalysisResult> {
@@ -72,6 +85,8 @@ export interface HistoryItem {
 export interface HistoryResponse {
   page: number;
   limit: number;
+  total?: number;
+  has_more?: boolean;
   items: HistoryItem[];
 }
 

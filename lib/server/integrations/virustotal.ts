@@ -79,12 +79,48 @@ export async function analyzeWithVirusTotal(
     return errorResult("VirusTotal", indicator, type, "API_ERROR", "Unexpected response structure");
   }
 
-  const stats = attrs.last_analysis_stats as Record<string, number> | undefined;
-  const malicious = stats?.malicious ?? 0;
-  const suspicious = stats?.suspicious ?? 0;
-  const harmless = stats?.harmless ?? 0;
-  const undetected = stats?.undetected ?? 0;
-  const timeout = stats?.timeout ?? 0;
+  const stats = attrs.last_analysis_stats as Record<string, unknown> | undefined;
+  if (
+    !stats ||
+    typeof stats !== "object" ||
+    typeof stats.malicious !== "number" ||
+    typeof stats.harmless !== "number" ||
+    typeof stats.undetected !== "number"
+  ) {
+    return errorResult(
+      "VirusTotal",
+      indicator,
+      type,
+      "API_ERROR",
+      "Incomplete or invalid analysis statistics from VirusTotal"
+    );
+  }
+
+  const malicious = Math.max(0, stats.malicious);
+  const suspicious = typeof stats.suspicious === "number" ? Math.max(0, stats.suspicious) : 0;
+  const harmless = Math.max(0, stats.harmless);
+  const undetected = Math.max(0, stats.undetected);
+  const timeout = typeof stats.timeout === "number" ? Math.max(0, stats.timeout) : 0;
+  const totalEngines = malicious + suspicious + harmless + undetected + timeout;
+
+  if (totalEngines === 0) {
+    return {
+      source: "VirusTotal",
+      status: "ANALYZED",
+      checked_at: new Date().toISOString(),
+      indicator,
+      indicator_type: type,
+      finding: "not_found",
+      severity: "none",
+      raw_summary: {
+        total_engines: 0,
+        note: "No engine verdicts available yet in VirusTotal",
+      },
+      technical_details: null,
+      confidence: null,
+      error: null,
+    };
+  }
 
   let finding: IntegrationResult["finding"] = "clean";
   let severity: IntegrationResult["severity"] = "none";
@@ -125,7 +161,6 @@ export async function analyzeWithVirusTotal(
     });
   }
 
-  const totalEngines = malicious + suspicious + harmless + undetected + timeout;
   const lastAnalysisIso = lastAnalysisDate
     ? new Date(lastAnalysisDate * 1000).toISOString()
     : null;
@@ -157,7 +192,7 @@ export async function analyzeWithVirusTotal(
       categories: categories ?? null,
       last_analysis_date: lastAnalysisIso,
     },
-    confidence: stats ? Math.round(((malicious + suspicious * 0.5) / Math.max(1, totalEngines)) * 100) : null,
+    confidence: Math.round(((malicious + suspicious * 0.5) / totalEngines) * 100),
     error: null,
   };
 }

@@ -136,4 +136,39 @@ describe("Proportional Evidence & Scoring Integration", () => {
     expect(evidence).toHaveLength(1);
     expect(evidence[0].evidence_type).toBe("suspicious");
   });
+
+  it("handles mixed URL results (GSB clean + URLhaus clean + VT partial detections) consistently", () => {
+    const vt = makeResult({
+      source: "VirusTotal",
+      indicator: "https://suspicious.example/path",
+      indicator_type: "url",
+      finding: "malicious",
+      raw_summary: { malicious: 2, suspicious: 1, harmless: 60, undetected: 25, total_engines: 88 },
+    });
+    const gsb = makeResult({
+      source: "Google Safe Browsing",
+      status: "NO_MATCH",
+      indicator: "https://suspicious.example/path",
+      indicator_type: "url",
+      finding: "clean",
+    });
+    const uh = makeResult({
+      source: "URLhaus",
+      status: "NOT_LISTED",
+      indicator: "https://suspicious.example/path",
+      indicator_type: "url",
+      finding: "not_listed",
+    });
+
+    const evidence = [
+      ...integrationToEvidence(vt),
+      ...integrationToEvidence(gsb),
+      ...integrationToEvidence(uh),
+    ];
+    const score = calculateScore(evidence, 3);
+    expect(score.safe + score.suspicious + score.malicious).toBe(100);
+    expect(score.suspicious).toBeGreaterThan(0);
+    expect(score.safe).toBeGreaterThan(0);
+    expect(score.analysis_quality).toBe("MEDIUM");
+  });
 });

@@ -17,6 +17,14 @@ export type SourceStatus =
 export type EvidenceType = "malicious" | "suspicious" | "benign" | "informational";
 export type ApiServiceStatus = "ONLINE" | "UNAVAILABLE" | "NOT_CONFIGURED" | "RATE_LIMITED" | "TIMEOUT";
 
+export interface ScoreBreakdown {
+  malicious_points: number;
+  suspicious_points: number;
+  benign_points: number;
+  total_points: number;
+  deduplicated_count: number;
+}
+
 export interface ScoreResult {
   safe: number;
   suspicious: number;
@@ -24,6 +32,7 @@ export interface ScoreResult {
   risk_level: RiskLevel;
   analysis_quality: AnalysisQuality;
   insufficient_evidence: boolean;
+  breakdown?: ScoreBreakdown;
 }
 
 export interface SourceResult {
@@ -76,15 +85,32 @@ export interface RedirectHop {
   timestamp: string;
 }
 
+export interface EmailBodyAnalysis {
+  subject: string | null;
+  urgency_count: number;
+  credential_request: boolean;
+  otp_request: boolean;
+  suspicious_payment: boolean;
+  account_threat: boolean;
+  social_engineering: boolean;
+  suspicious_instruction: boolean;
+  attachment_references: string[];
+  impersonation_brands: string[];
+  suspicious_urls: Array<{ url: string; indicators: string[] }>;
+  total_signals: number;
+}
+
 export interface EmailAuth {
   spf: string | null;
   dkim: string | null;
   dmarc: string | null;
+  dkim_signature_present?: boolean;
   from_domain: string | null;
   reply_to_domain: string | null;
   reply_to_mismatch: boolean;
   sender_ip: string | null;
   extracted_urls: string[];
+  body_analysis?: EmailBodyAnalysis;
 }
 
 export interface AnalysisResult {

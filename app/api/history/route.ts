@@ -1,18 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getHistory, initDb } from "@/lib/server/db";
+import { getHistory, getHistoryCount, initDb } from "@/lib/server/db";
 import { neon } from "@neondatabase/serverless";
 
 export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
-  const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "20", 10)));
+  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10) || 1);
+  const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "20", 10) || 20));
 
   try {
     await initDb();
-    const items = await getHistory(page, limit);
-    return NextResponse.json({ page, limit, items });
+    const [items, total] = await Promise.all([
+      getHistory(page, limit),
+      getHistoryCount(),
+    ]);
+    const has_more = page * limit < total;
+    return NextResponse.json({ page, limit, total, has_more, items });
   } catch (err) {
     console.error("[history/get]", err);
     return NextResponse.json({ error: "Failed to retrieve history", code: "INTERNAL_ERROR" }, { status: 500 });

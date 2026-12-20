@@ -1,5 +1,5 @@
 "use client";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { Check, Loader2, Wifi, Shield, Link2, Search, BarChart3, FileText } from "lucide-react";
 
 export const ANALYSIS_STAGES = [

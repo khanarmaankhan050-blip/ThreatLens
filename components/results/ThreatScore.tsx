@@ -1,5 +1,5 @@
 "use client";
-import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from "recharts";
+import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
 import type { ScoreResult } from "@/lib/types";
 
 interface ThreatScoreProps {
@@ -28,16 +28,19 @@ export function ThreatScore({ score }: ThreatScoreProps) {
     { name: "Malicious", value: score.malicious, color: "#ef4444" },
   ].filter((d) => d.value > 0);
 
-  // Dominant segment
-  const dominant =
-    score.malicious >= score.suspicious && score.malicious >= score.safe
+  // Center readout aligns with overall risk classification (never contradicts risk badge)
+  const combinedThreatScore = Math.min(100, Math.round(score.malicious + score.suspicious * 0.5));
+  const centerDisplay =
+    score.risk_level === "LOW"
+      ? { label: "CLEAN", value: score.safe, color: "#10b981" }
+      : score.malicious >= score.suspicious && score.malicious > 0
       ? { label: "MALICIOUS", value: score.malicious, color: "#ef4444" }
-      : score.suspicious >= score.safe
-      ? { label: "SUSPICIOUS", value: score.suspicious, color: "#f59e0b" }
-      : { label: "SAFE", value: score.safe, color: "#10b981" };
+      : score.risk_level === "HIGH" || score.risk_level === "CRITICAL"
+      ? { label: "RISK SCORE", value: combinedThreatScore, color: "#f97316" }
+      : { label: "SUSPICIOUS", value: score.suspicious, color: "#f59e0b" };
 
   return (
-    <div className="flex flex-col items-center">
+    <div className="flex flex-col items-center w-full">
       <div className="relative w-48 h-48">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
@@ -45,8 +48,8 @@ export function ThreatScore({ score }: ThreatScoreProps) {
               data={data}
               cx="50%"
               cy="50%"
-              innerRadius={52}
-              outerRadius={72}
+              innerRadius={54}
+              outerRadius={74}
               paddingAngle={2}
               dataKey="value"
               strokeWidth={0}
@@ -59,25 +62,24 @@ export function ThreatScore({ score }: ThreatScoreProps) {
         </ResponsiveContainer>
         {/* Center label */}
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-3xl font-bold" style={{ color: dominant.color }}>
-            {dominant.value}%
+          <span className="text-3xl font-bold tabular-nums" style={{ color: centerDisplay.color }}>
+            {centerDisplay.value}%
           </span>
-          <span className="text-xs text-slate-400">{dominant.label}</span>
+          <span className="text-[11px] font-semibold tracking-wider text-slate-400">
+            {centerDisplay.label}
+          </span>
         </div>
       </div>
 
       {/* Score rows */}
-      <div className="mt-4 space-y-2 w-full max-w-[200px]">
-        <ScoreRow label="SAFE" value={score.safe} color="#10b981" emoji="✅" />
-        <ScoreRow label="SUSPICIOUS" value={score.suspicious} color="#f59e0b" emoji="⚠️" />
-        <ScoreRow label="MALICIOUS" value={score.malicious} color="#ef4444" emoji="🔴" />
+      <div className="mt-4 space-y-2.5 w-full max-w-[220px]">
+        <ScoreRow label="Clean" value={score.safe} color="#10b981" emoji="✅" />
+        <ScoreRow label="Suspicious" value={score.suspicious} color="#f59e0b" emoji="⚠️" />
+        <ScoreRow label="Malicious" value={score.malicious} color="#ef4444" emoji="🔴" />
       </div>
 
-      <p className="mt-4 text-xs text-slate-600 text-center">
-        Evidence-based risk distribution
-      </p>
-      <p className="text-xs text-slate-600 text-center">
-        Based on available threat-intelligence evidence
+      <p className="mt-4 text-xs text-slate-500 text-center leading-relaxed">
+        Weighted multi-source evidence score (distinct from VirusTotal detection ratio).
       </p>
     </div>
   );

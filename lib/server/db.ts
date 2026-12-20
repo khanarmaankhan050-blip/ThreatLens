@@ -172,6 +172,12 @@ export async function getHistory(page: number, limit: number): Promise<AnalysisR
   return rows as AnalysisRecord[];
 }
 
+export async function getHistoryCount(): Promise<number> {
+  const sql = getDb();
+  const rows = await sql`SELECT COUNT(*) AS total FROM analyses`;
+  return Number(rows[0]?.total ?? 0);
+}
+
 export async function deleteAnalysis(id: string): Promise<boolean> {
   const sql = getDb();
   const rows = await sql`DELETE FROM analyses WHERE id = ${id} RETURNING id`;

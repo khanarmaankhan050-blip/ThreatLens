@@ -1,5 +1,4 @@
 import * as tls from "tls";
-import * as net from "net";
 
 export interface TlsResult {
   valid: boolean;
